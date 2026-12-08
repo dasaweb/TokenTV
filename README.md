@@ -54,8 +54,9 @@ projection whether the limit lasts until the reset:
 - **Standalone:** on-device OAuth login (PKCE) with automatic token refresh. Your Claude Code session on the PC
   is not touched; the device gets its own token pair.
 - **Live usage:** polls every 5 minutes, honours `Retry-After`, backs off on errors.
-- **Two layouts:** ring gauges, or bars with reserve and a projection to the reset. Both are green / amber /
-  red (amber also when the server reports a warning severity). Switch on the `/claude` page. The bar cards are
+- **Two layouts:** ring gauges, or bars with reserve and a projection to the reset. Rings and bars shade from
+  green through amber to red along their length, so a fuller gauge ends in a warmer colour. Switch on the
+  `/claude` page. The bar cards are
   filled dark grey or, for more contrast, black with a grey frame.
 - **Time marker:** a white tick on rings and bars marks how much of the window has passed, so you see at a
   glance whether you are ahead of an even pace. Can be turned off on the `/claude` page.
@@ -129,7 +130,8 @@ Until you log in, the display shows the login URL.
 | Time zone          | build flag `-DCLAUDE_TZ="..."` (POSIX TZ rule) | `CET-1CEST,M3.5.0,M10.5.0/3`   |
 | Poll interval      | `FETCH_INTERVAL_MS` in `src/claude/ClaudeUsage.cpp` | 5 min                     |
 | OAuth scope        | *Erweitert* on the login page                  | `user:profile` (enough for usage) |
-| Warn / critical    | `WARN_PERCENT` / `CRIT_PERCENT` in `src/claude/ClaudeScreen.cpp` | 70 % / 90 %  |
+| Warn / critical (projection text) | `WARN_PERCENT` / `CRIT_PERCENT` in `src/claude/ClaudeScreen.cpp` | 70 % / 90 %  |
+| Gauge colours      | `gradientColor()` stops in `src/claude/ClaudeScreen.cpp` | green 0 %, amber 55 %, red 100 % |
 | Layout             | `/claude` page, stored as `claude_layout` in `config.json` (0 rings, 1 bars) | rings |
 | Time marker        | `/claude` page, stored as `claude_pace` in `config.json` | on |
 | Bar card style     | `/claude` page, stored as `claude_outline` in `config.json` (filled grey or black with grey frame) | filled |

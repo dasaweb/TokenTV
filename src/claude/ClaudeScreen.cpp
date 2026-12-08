@@ -127,6 +127,30 @@ auto colorFor(const ClaudeLimit& limit) -> uint16_t {
     return COLOR_OK;
 }
 
+// Smooth green -> amber -> red scale over 0..100 % usage, returned as RGB565
+auto gradientColor(float percent) -> uint16_t {
+    struct Stop {
+        float at;
+        uint8_t r;
+        uint8_t g;
+        uint8_t b;
+    };
+    static constexpr std::array<Stop, 3> STOPS{{{0.0F, 48, 196, 88}, {55.0F, 255, 176, 32}, {100.0F, 255, 64, 56}}};
+
+    const float pct = std::min(std::max(percent, 0.0F), 100.0F);
+    size_t seg = 0;
+    while (seg + 2 < STOPS.size() && pct > STOPS[seg + 1].at) {
+        ++seg;
+    }
+    const Stop& low = STOPS[seg];
+    const Stop& high = STOPS[seg + 1];
+    const float frac = (pct - low.at) / (high.at - low.at);
+    const auto mix = [frac](uint8_t from, uint8_t dest) {
+        return static_cast<uint16_t>(static_cast<float>(from) + (static_cast<float>(dest) - static_cast<float>(from)) * frac);
+    };
+    return static_cast<uint16_t>(((mix(low.r, high.r) & 0xF8) << 8) | ((mix(low.g, high.g) & 0xFC) << 3) | (mix(low.b, high.b) >> 3));
+}
+
 void formatDuration(long seconds, char* out, size_t len) {
     const long days = seconds / 86400;
     const long hours = (seconds % 86400) / 3600;
@@ -194,8 +218,12 @@ void drawRing(size_t idx, const ClaudeLimit& limit, const char* label, long wind
     std::array<char, TEXT_BUF> text{};
     if (limit.valid) {
         const float clamped = std::min(std::max(limit.percent, 0.0F), 100.0F);
-        if (clamped > 0.5F) {
-            lcd->fillArc(centerX, RING_Y, RING_OUTER, RING_INNER, 270, 270 + (clamped * 3.6F), colorFor(limit));
+        // Same green-to-red shift as the bars, drawn in short segments along the arc
+        constexpr float SEGMENT_DEG = 3.0F;
+        const float endDeg = clamped * 3.6F;
+        for (float from = 0.0F; from < endDeg; from += SEGMENT_DEG) {
+            const float until = std::min(from + SEGMENT_DEG + 0.5F, endDeg);  // slight overlap avoids gaps
+            lcd->fillArc(centerX, RING_Y, RING_OUTER, RING_INNER, 270 + from, 270 + until, gradientColor(from / 3.6F));
         }
         snprintf(text.data(), text.size(), "%d%%", static_cast<int>(limit.percent + 0.5F));
     } else {
@@ -286,8 +314,10 @@ void drawBarCard(size_t idx, const ClaudeLimit& limit, const char* label, long w
     drawRight(text.data(), right, top + 28, u8g2_font_fur20_tr, COLOR_TEXT);
 
     const auto fillW = static_cast<int16_t>(static_cast<float>(barW) * used / 100.0F);
-    if (fillW > 0) {
-        lcd->fillRect(left, barY, fillW, BAR_H, colorFor(limit));
+    // The fill shifts from green to red along the bar, so a fuller bar ends in a warmer colour
+    for (int16_t col = 0; col < fillW; ++col) {
+        lcd->drawFastVLine(left + col, barY, BAR_H,
+                           gradientColor(100.0F * static_cast<float>(col) / static_cast<float>(barW)));
     }
 
     // Pace marker: where usage would be if spread evenly over the window
