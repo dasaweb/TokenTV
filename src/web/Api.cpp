@@ -52,7 +52,7 @@ static void otaHandleEnd(HTTPUpload& upload, int mode);
 static void otaHandleAborted(HTTPUpload& upload);
 void handleDeleteGif(Webserver* webserver);
 
-static constexpr int WIFI_CONNECT_TIMEOUT_MS = 15000;
+static constexpr int WIFI_CONNECT_TIMEOUT_MS = 25000;
 static constexpr size_t NTP_CONFIG_DOC_SIZE = 512;
 static constexpr int BEARER_LEN = 7;
 

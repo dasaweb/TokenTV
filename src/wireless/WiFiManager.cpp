@@ -38,6 +38,61 @@ static constexpr int MAX_CONNECTION_ATTEMPTS = 20;
  */
 static constexpr uint32_t CONNECTION_DELAY_MS = 500;
 
+namespace {
+/**
+ * @brief Station TX power in dBm. The 20.5 dBm default can overdrive a nearby access point.
+ */
+constexpr float STA_TX_POWER_DBM = 17.0F;
+
+/**
+ * @brief Time per boot connection attempt. A repeater handshake can take well over 10 s.
+ */
+constexpr uint32_t BOOT_CONNECT_TIMEOUT_MS = 20000;
+
+/**
+ * @brief Number of 802.11g + 802.11n attempt pairs at boot before falling back to the access point.
+ */
+constexpr int BOOT_CONNECT_ROUNDS = 3;
+
+/**
+ * @brief Settle time after dropping a previous station connection.
+ */
+constexpr uint32_t STA_RESET_DELAY_MS = 100;
+
+WiFiEventHandler staDisconnectedHandler;
+
+/**
+ * @brief Reset the station interface and apply conservative settings before WiFi.begin().
+ *        Logs every disconnect reason so failed handshakes show up in /api/v1/logs.
+ */
+void prepareStation(WiFiPhyMode_t phyMode) {
+    if (!staDisconnectedHandler) {
+        staDisconnectedHandler = WiFi.onStationModeDisconnected([](const WiFiEventStationModeDisconnected& evt) {
+            Logger::warn(String("STA disconnected, reason " + String(static_cast<int>(evt.reason))).c_str(),
+                         "WiFiManager");
+        });
+    }
+
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    WiFi.disconnect();
+    delay(STA_RESET_DELAY_MS);
+    WiFi.setSleepMode(WIFI_NONE_SLEEP);
+    WiFi.setOutputPower(STA_TX_POWER_DBM);
+    WiFi.setPhyMode(phyMode);
+}
+
+auto waitForConnection(uint32_t timeoutMs) -> bool {
+    uint32_t start = millis();
+
+    while (WiFi.status() != WL_CONNECTED && (millis() - start) < timeoutMs) {
+        delay(CONNECTION_DELAY_MS);
+    }
+
+    return WiFi.status() == WL_CONNECTED;
+}
+}  // namespace
+
 /**
  * @brief WifiManager constructor
  *
@@ -66,20 +121,29 @@ auto WiFiManager::begin() -> void {
  * @return true if the device successfully connects to the WiFi network false otherwise
  */
 auto WiFiManager::startStationMode() -> bool {
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(_staSsid, _staPass);
-    int attempts = 0;
+    if (_staSsid == nullptr || _staSsid[0] == '\0') {
+        return false;
+    }
 
     Logger::info("Connecting to WiFi...", "WiFiManager");
 
-    while (WiFi.status() != WL_CONNECTED && attempts < MAX_CONNECTION_ATTEMPTS) {
-        delay(CONNECTION_DELAY_MS);
-        attempts++;
-    }
+    // Some access points (seen with a FRITZ!Repeater 1200) answer this chip's 802.11n auth frames unreliably
+    // (disconnect reason 2/4), so try several rounds, 802.11g first. While waiting, the SDK retries on its own.
+    for (int round = 0; round < BOOT_CONNECT_ROUNDS; ++round) {
+        for (WiFiPhyMode_t phyMode : {WIFI_PHY_MODE_11G, WIFI_PHY_MODE_11N}) {
+            prepareStation(phyMode);
+            WiFi.begin(_staSsid, _staPass);
 
-    if (WiFi.status() == WL_CONNECTED) {
-        _apMode = false;
-        return true;
+            if (waitForConnection(BOOT_CONNECT_TIMEOUT_MS)) {
+                _apMode = false;
+                return true;
+            }
+
+            Logger::warn(String("Boot connect failed, round " + String(round + 1) + ", phy mode " +
+                                String(static_cast<int>(phyMode)))
+                             .c_str(),
+                         "WiFiManager");
+        }
     }
 
     return false;
@@ -114,14 +178,19 @@ auto WiFiManager::connectToNetwork(const char* ssid, const char* pass, uint32_t 
                                     LCD_BLACK, true);
     DisplayManager::drawLoadingBar(static_cast<float>(step) / static_cast<float>(total_steps), LOADING_BAR_Y);
 
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(ssid, pass);
+    for (WiFiPhyMode_t phyMode : {WIFI_PHY_MODE_11G, WIFI_PHY_MODE_11N}) {
+        prepareStation(phyMode);
+        WiFi.begin(ssid, pass);
 
-    uint32_t start = millis();
+        if (waitForConnection(timeoutMs)) {
+            break;
+        }
 
-    while (WiFi.status() != WL_CONNECTED && (millis() - start) < timeoutMs) {
-        delay(CONNECTION_DELAY_MS);
-        DisplayManager::drawLoadingBar(static_cast<float>(step) / static_cast<float>(total_steps), LOADING_BAR_Y);
+        Logger::warn(String("Connect failed, phy mode " + String(static_cast<int>(phyMode)) +
+                            ", status " + String(static_cast<int>(WiFi.status())))
+                         .c_str(),
+                     "WiFiManager");
+        DisplayManager::drawLoadingBar(0.5F, LOADING_BAR_Y);
     }
 
     step++;

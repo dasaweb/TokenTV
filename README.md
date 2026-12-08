@@ -193,6 +193,7 @@ Typical numbers: about 30 KB free heap idle, and TLS calls succeed repeatedly.
 | Device reboots | Read `last_crash` in status and decode with `xtensa-lx106-elf-addr2line -pfiaC -e .pio/build/esp12e/firmware.elf <addrs>`. |
 | `HTTP 403` on usage | Scope too narrow. Log in again with `user:profile user:inference` (login page → *Erweitert*). |
 | `Login abgelaufen` on the display | The refresh token was revoked. Log in again. |
+| Wi-Fi connect fails, the router log shows the device disconnected right away without an IP | Some access points (seen with a FRITZ!Repeater 1200) reject this chip's 802.11n handshake. The firmware tries 802.11g first and retries several rounds; `STA disconnected, reason N` in `/api/v1/logs` shows why (2 = auth timeout, 4 = association timeout, 15 = wrong password). If it still falls back to the `GeekMagic` access point, it reboots every 2 minutes to retry while no one is connected to the AP. |
 | Web pages show no data, log has `Unauthorized request` | The browser holds an old API token. On *API Token*, enter the current token in the top field and click **Save**. *Change Token* changes the token on the device and needs the old one. |
 
 ## Changes to the base firmware
@@ -209,6 +210,8 @@ firmware:
 - `config.json` has extra `claude_layout`, `claude_pace`, `claude_outline`, `brightness`, `brightness_night`, `brightness_auto`,
   `latitude` and `longitude` fields.
 - The backlight (GPIO 5) is driven by PWM (`src/display/Backlight.cpp`) instead of being switched on.
+- Wi-Fi connects more robustly: 802.11g first, then 802.11n, several rounds at boot, no modem sleep, 17 dBm TX
+  power, disconnect reasons logged, and a periodic reboot from the setup AP when saved credentials exist.
 
 ## Disclaimer
 
