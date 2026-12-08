@@ -234,6 +234,17 @@ void loop() {
         ClaudeUsage::loop();
     }
 
+    // Fell back to the setup access point although Wi-Fi credentials are saved (e.g. the router was slow
+    // after a power cut): reboot periodically to retry, but never while someone is connected to the AP.
+    static constexpr unsigned long AP_RETRY_INTERVAL_MS = 120000UL;
+    static constexpr unsigned long LOG_FLUSH_DELAY_MS = 100UL;
+    if (wifiManager != nullptr && wifiManager->isApMode() && configManager.getSSID()[0] != '\0' &&
+        millis() > AP_RETRY_INTERVAL_MS && WiFi.softAPgetStationNum() == 0) {
+        Logger::warn("Saved Wi-Fi unreachable at boot, rebooting to retry", "Global");
+        delay(LOG_FLUSH_DELAY_MS);
+        ESP.restart();  // NOLINT(readability-static-accessed-through-instance)
+    }
+
     ClaudeScreen::update();
 
     static unsigned long last_free_heap_log = 0;
