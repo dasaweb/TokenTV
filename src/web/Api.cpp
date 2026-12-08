@@ -30,6 +30,7 @@
 #include "wireless/WiFiManager.h"
 #include "ntp/NTPClient.h"
 #include "web/ClaudeApi.h"
+#include "web/WifiApi.h"
 
 extern ConfigManager configManager;
 extern WiFiManager* wifiManager;
@@ -175,6 +176,7 @@ void registerApiEndpoints(Webserver* webserver) {
     webserver->raw().on("/api/v1/logs/clear", HTTP_POST, [webserver]() { handleLogsClear(webserver); });
 
     registerClaudeEndpoints(webserver);
+    registerWifiEndpoints(webserver);
 
     webserver->raw().onNotFound([webserver]() {
         if (webserver->raw().method() == HTTP_OPTIONS) {
@@ -1307,6 +1309,22 @@ void handleWifiConnect(Webserver* webserver) {
         return;
     }
 
+    // Check before connecting: a network that works but cannot be saved would be lost on the next reboot
+    if (!configManager.canRememberWifi(ssid)) {
+        JsonDocument resp;
+
+        resp["status"] = "error";
+        resp["message"] = "saved network list full";
+
+        String jsonOut;
+        serializeJson(resp, jsonOut);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_BAD_REQUEST, "application/json", jsonOut);
+
+        return;
+    }
+
     bool connectOk = false;
     if (wifiManager != nullptr) {
         connectOk = wifiManager->connectToNetwork(ssid, password, WIFI_CONNECT_TIMEOUT_MS);
@@ -1319,7 +1337,7 @@ void handleWifiConnect(Webserver* webserver) {
 
     if (connectOk) {
         resp["ip"] = wifiManager->getIP().toString();
-        configManager.setWiFi(ssid, password);
+        configManager.rememberWifi(ssid, password);
         configManager.save();
     }
 

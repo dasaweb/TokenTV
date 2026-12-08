@@ -22,6 +22,7 @@
 
 #include <ArduinoJson.h>
 #include "config/SecureStorage.h"
+#include <array>
 #include <string>
 #include <cstdint>
 #include <SPI.h>
@@ -41,10 +42,26 @@ static constexpr bool LCD_BACKLIGHT_ACTIVE_LOW = true;
 
 class ConfigManager {
    public:
+    static constexpr size_t MAX_WIFI = 3;
+    struct WifiNetwork {
+        std::string ssid;
+        std::string password;
+    };
+    using WifiList = std::array<WifiNetwork, MAX_WIFI>;
+
     ConfigManager(const char* filename = "/config.json");
     bool load();
     bool save();
-    void setWiFi(const char* newSsid, const char* newPassword);
+    // Saved networks are kept packed from the front; slot 0 uses the original wifi_ssid / wifi_password keys
+    const WifiList& wifiNetworks() const { return wifi; }
+    size_t wifiCount() const;
+    bool hasWifi() const { return !wifi[0].ssid.empty(); }
+    // True if the network is already saved or there is a free slot
+    bool canRememberWifi(const char* ssid) const;
+    // Adds the network or updates its password; false if the list is full. Call save() afterwards.
+    bool rememberWifi(const char* ssid, const char* password);
+    // Removes the network and closes the gap; false if it was not saved. Call save() afterwards.
+    bool forgetWifi(const char* ssid);
     const char* getSSID() const;
     const char* getPassword() const;
     const char* getApiToken() const;
@@ -55,8 +72,7 @@ class ConfigManager {
 
    public:
     uint8_t getLCDRotationSafe() const { return lcd_rotation; }
-    std::string ssid;
-    std::string password;
+    WifiList wifi;
     std::string api_token;
     std::string filename;
     SecureStorage secure;

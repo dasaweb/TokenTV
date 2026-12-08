@@ -151,7 +151,7 @@ void setup() {
     DisplayManager::drawLoadingBar((float)step / TOTAL_STEPS, LOADING_BAR_Y);
     step++;
 
-    wifiManager = new WiFiManager(configManager.getSSID(), configManager.getPassword(), AP_SSID, AP_PASSWORD);
+    wifiManager = new WiFiManager(configManager.wifiNetworks(), AP_SSID, AP_PASSWORD);
     wifiManager->begin();
 
     ntpClient = new NTPClient();
@@ -239,7 +239,7 @@ void loop() {
     // after a power cut): reboot periodically to retry, but never while someone is connected to the AP.
     static constexpr unsigned long AP_RETRY_INTERVAL_MS = 120000UL;
     static constexpr unsigned long LOG_FLUSH_DELAY_MS = 100UL;
-    if (wifiManager != nullptr && wifiManager->isApMode() && configManager.getSSID()[0] != '\0' &&
+    if (wifiManager != nullptr && wifiManager->isApMode() && configManager.hasWifi() &&
         millis() > AP_RETRY_INTERVAL_MS && WiFi.softAPgetStationNum() == 0) {
         Logger::warn("Saved Wi-Fi unreachable at boot, rebooting to retry", "Global");
         delay(LOG_FLUSH_DELAY_MS);

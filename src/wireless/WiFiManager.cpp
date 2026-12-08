@@ -19,6 +19,9 @@
 
 #include <ArduinoJson.h>
 #include <Logger.h>
+#include <algorithm>
+#include <array>
+#include <climits>
 
 #include "wireless/WiFiManager.h"
 #include "display/DisplayManager.h"
@@ -82,6 +85,52 @@ void prepareStation(WiFiPhyMode_t phyMode) {
     WiFi.setPhyMode(phyMode);
 }
 
+struct Candidate {
+    size_t slot;
+    int32_t rssi;
+};
+
+/**
+ * @brief Saved networks to try, strongest in range first. If none of them is in range (hidden SSID, or the scan
+ *        missed it), all saved networks in list order.
+ * @return Number of entries written to out, and inRange tells which case it was
+ */
+auto bootCandidates(const ConfigManager::WifiList& networks, std::array<Candidate, ConfigManager::MAX_WIFI>& out,
+                    bool& inRange) -> size_t {
+    constexpr int32_t NOT_SEEN = INT32_MIN;
+    std::array<int32_t, ConfigManager::MAX_WIFI> best{};
+    best.fill(NOT_SEEN);
+
+    const int8_t found = WiFi.scanNetworks();
+    for (int i = 0; i < found; ++i) {
+        const String seen = WiFi.SSID(i);
+        for (size_t slot = 0; slot < networks.size(); ++slot) {
+            if (!networks[slot].ssid.empty() && seen == networks[slot].ssid.c_str()) {
+                best[slot] = std::max(best[slot], WiFi.RSSI(i));  // NOLINT(readability-misplaced-array-index)
+            }
+        }
+    }
+    WiFi.scanDelete();
+
+    size_t count = 0;
+    for (size_t slot = 0; slot < networks.size(); ++slot) {
+        if (best[slot] != NOT_SEEN) {
+            out[count++] = {slot, best[slot]};
+        }
+    }
+    std::sort(out.begin(), out.begin() + count, [](const Candidate& a, const Candidate& b) { return a.rssi > b.rssi; });
+
+    inRange = count > 0;
+    if (!inRange) {
+        for (size_t slot = 0; slot < networks.size(); ++slot) {
+            if (!networks[slot].ssid.empty()) {
+                out[count++] = {slot, NOT_SEEN};
+            }
+        }
+    }
+    return count;
+}
+
 auto waitForConnection(uint32_t timeoutMs) -> bool {
     uint32_t start = millis();
 
@@ -101,8 +150,8 @@ auto waitForConnection(uint32_t timeoutMs) -> bool {
  * @param apSsid The SSID for the WiFi access point mode
  * @param apPass The password for the WiFi access point mode
  */
-WiFiManager::WiFiManager(const char* staSsid, const char* staPass, const char* apSsid, const char* apPass)
-    : _staSsid(staSsid), _staPass(staPass), _apSsid(apSsid), _apPass(apPass) {}
+WiFiManager::WiFiManager(const ConfigManager::WifiList& networks, const char* apSsid, const char* apPass)
+    : _networks(networks), _apSsid(apSsid), _apPass(apPass) {}
 
 auto WiFiManager::begin() -> void {
     if (!startStationMode()) {
@@ -111,7 +160,7 @@ auto WiFiManager::begin() -> void {
 
     Logger::info("Wifi active", "WiFiManager");
     Logger::info(String("Mode : " + String(_apMode ? "AP" : "STA")).c_str(), "WiFiManager");
-    Logger::info(String("SSID : " + String(_apMode ? _apSsid : _staSsid)).c_str(), "WiFiManager");
+    Logger::info(String("SSID : " + (_apMode ? String(_apSsid) : WiFi.SSID())).c_str(), "WiFiManager");
     Logger::info(String("IP   : " + getIP().toString()).c_str(), "WiFiManager");
 }
 
@@ -121,7 +170,7 @@ auto WiFiManager::begin() -> void {
  * @return true if the device successfully connects to the WiFi network false otherwise
  */
 auto WiFiManager::startStationMode() -> bool {
-    if (_staSsid == nullptr || _staSsid[0] == '\0') {
+    if (_networks[0].ssid.empty()) {
         return false;
     }
 
@@ -129,20 +178,34 @@ auto WiFiManager::startStationMode() -> bool {
 
     // Some access points (seen with a FRITZ!Repeater 1200) answer this chip's 802.11n auth frames unreliably
     // (disconnect reason 2/4), so try several rounds, 802.11g first. While waiting, the SDK retries on its own.
+    // Each round scans again and starts with the strongest saved network in range.
     for (int round = 0; round < BOOT_CONNECT_ROUNDS; ++round) {
-        for (WiFiPhyMode_t phyMode : {WIFI_PHY_MODE_11G, WIFI_PHY_MODE_11N}) {
-            prepareStation(phyMode);
-            WiFi.begin(_staSsid, _staPass);
+        prepareStation(WIFI_PHY_MODE_11G);
+        std::array<Candidate, ConfigManager::MAX_WIFI> candidates{};
+        bool inRange = false;
+        const size_t count = bootCandidates(_networks, candidates, inRange);
+        if (!inRange) {
+            Logger::warn("No saved Wi-Fi in range, trying all", "WiFiManager");
+        }
+        // Blind attempts at networks the scan did not see get less time, so the setup AP comes up sooner
+        const uint32_t timeoutMs = inRange ? BOOT_CONNECT_TIMEOUT_MS : BOOT_CONNECT_TIMEOUT_MS / 2;
 
-            if (waitForConnection(BOOT_CONNECT_TIMEOUT_MS)) {
-                _apMode = false;
-                return true;
+        for (size_t i = 0; i < count; ++i) {
+            const ConfigManager::WifiNetwork& network = _networks[candidates[i].slot];
+            for (WiFiPhyMode_t phyMode : {WIFI_PHY_MODE_11G, WIFI_PHY_MODE_11N}) {
+                prepareStation(phyMode);
+                WiFi.begin(network.ssid.c_str(), network.password.c_str());
+
+                if (waitForConnection(timeoutMs)) {
+                    _apMode = false;
+                    return true;
+                }
+
+                Logger::warn(String("Boot connect to " + String(network.ssid.c_str()) + " failed, round " +
+                                    String(round + 1) + ", phy mode " + String(static_cast<int>(phyMode)))
+                                 .c_str(),
+                             "WiFiManager");
             }
-
-            Logger::warn(String("Boot connect failed, round " + String(round + 1) + ", phy mode " +
-                                String(static_cast<int>(phyMode)))
-                             .c_str(),
-                         "WiFiManager");
         }
     }
 
@@ -152,19 +215,44 @@ auto WiFiManager::startStationMode() -> bool {
 void WiFiManager::scanNetworks(JsonArray& out) {
     Logger::info("Scanning WiFi networks...", "WiFiManager");
 
+    // Scanning needs the station interface; in setup AP mode turn it on next to the access point
+    if (WiFi.getMode() == WIFI_AP) {
+        WiFi.mode(WIFI_AP_STA);
+    }
+
     int8_t networks = WiFi.scanNetworks();
 
     Logger::info(String("Found networks: " + String(networks)).c_str(), "WiFiManager");
 
+    // A router with repeaters shows up once per access point; list each SSID once with its best signal.
+    // Hidden networks (empty SSID) are skipped.
     for (int i = 0; i < networks; ++i) {
+        const String ssid = WiFi.SSID(i);  // NOLINT(readability-misplaced-array-index)
+        auto rssiVal = static_cast<int>(WiFi.RSSI(i));  // NOLINT(readability-misplaced-array-index)
+        if (ssid.length() == 0) {
+            continue;
+        }
+
+        JsonObject existing;
+        for (JsonObject seen : out) {
+            if (ssid == seen["ssid"].as<const char*>()) {
+                existing = seen;
+                break;
+            }
+        }
+        if (!existing.isNull()) {
+            if (rssiVal > existing["rssi"].as<int>()) {
+                existing["rssi"] = rssiVal;
+            }
+            continue;
+        }
+
         JsonObject obj = out.add<JsonObject>();
-
-        auto rssiVal = static_cast<int>(WiFi.RSSI(i));
-
-        obj["ssid"] = WiFi.SSID(i);                             // NOLINT(readability-misplaced-array-index)
-        obj["rssi"] = rssiVal;                                  // NOLINT(readability-misplaced-array-index)
+        obj["ssid"] = ssid;
+        obj["rssi"] = rssiVal;
         obj["enc"] = static_cast<int>(WiFi.encryptionType(i));  // NOLINT(readability-misplaced-array-index)
     }
+    WiFi.scanDelete();
 }
 
 auto WiFiManager::connectToNetwork(const char* ssid, const char* pass, uint32_t timeoutMs) -> bool {

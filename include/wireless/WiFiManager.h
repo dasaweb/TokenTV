@@ -24,9 +24,11 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
+#include "config/ConfigManager.h"
+
 class WiFiManager {
    public:
-    WiFiManager(const char* staSsid, const char* staPass, const char* apSsid, const char* apPass);
+    WiFiManager(const ConfigManager::WifiList& networks, const char* apSsid, const char* apPass);
     void begin();
     bool startStationMode();
     bool startAccessPointMode();
@@ -38,8 +40,7 @@ class WiFiManager {
     static String getConnectedSSID();
 
    private:
-    const char* _staSsid;
-    const char* _staPass;
+    const ConfigManager::WifiList& _networks;
     const char* _apSsid;
     const char* _apPass;
     bool _apMode = false;

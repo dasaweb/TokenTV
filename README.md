@@ -60,6 +60,8 @@ projection whether the limit lasts until the reset:
   fuller gauge ends in a warmer colour. On the `/claude` page you can pick another colour map (blue → violet →
   red, viridis), fixed steps (green, amber from 70 %, red from 90 %), one colour for the whole gauge by its
   current level, or a single colour of your choice.
+- **Up to three Wi-Fi networks:** save them on the *WiFi* page, also ones that are not in range (e.g. for the
+  office). At boot the device scans and joins the strongest saved network in range.
 - **Time marker:** a white tick on rings and bars marks how much of the window has passed, so you see at a
   glance whether you are ahead of an even pace. Can be turned off on the `/claude` page.
 - **Brightness:** dimmable backlight, either fixed or following the sun: a day and a night level, blended
@@ -157,6 +159,10 @@ All endpoints need `Authorization: Bearer <API_TOKEN>`, except the page itself.
 | POST   | `/api/v1/claude/refresh`     | Fetch usage now                                            |
 | POST   | `/api/v1/claude/logout`      | Forget the tokens                                          |
 | GET    | `/api/v1/claude/diag`        | Network check from the device: gateway, DNS, TCP, HTTP     |
+| GET    | `/wifi.html`                 | Wi-Fi page: saved networks, add, remove, scan               |
+| GET    | `/api/v1/wifi/saved`         | Saved networks (no passwords), `max` and the connected SSID |
+| POST   | `/api/v1/wifi/saved`         | Save a network without connecting: `{"ssid":"...","password":"..."}` (empty or 8–64 characters); updates the password if already saved |
+| POST   | `/api/v1/wifi/forget`        | Remove a saved network: `{"ssid":"..."}`; the current connection stays until reboot |
 
 ## How it works
 
@@ -213,6 +219,12 @@ firmware:
 - *GFX Library for Arduino* is pinned to 1.6.4, and its YCbCr tables are moved to PROGMEM.
 - Secure storage frees its EEPROM buffer when idle.
 - `/` and `/index.html` are served from flash (`include/web/IndexPage.h`, a copy of `data/web/index.html`).
+- Up to three Wi-Fi networks in secure storage (`wifi_ssid` / `wifi_password`, then `_2` and `_3`). At boot the
+  device scans and tries the saved networks in range by signal strength; if none is in range it tries all of
+  them with a shorter timeout. `/wifi.html` is served from flash (`include/web/WifiPage.h`, a copy of
+  `data/web/wifi.html`), and `/api/v1/wifi/scan` lists each SSID once. `/api/v1/wifi/connect` saves the network
+  on success and refuses a new one when the list is full.
+- Saving the config only writes secure storage entries that changed (each write commits the whole EEPROM).
 - `config.json` has extra `claude_layout`, `claude_pace`, `claude_outline`, `claude_colors`, `claude_color`, `brightness`, `brightness_night`, `brightness_auto`,
   `latitude` and `longitude` fields.
 - The backlight (GPIO 5) is driven by PWM (`src/display/Backlight.cpp`) instead of being switched on.

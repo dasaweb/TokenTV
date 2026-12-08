@@ -24,6 +24,42 @@
 #include "config/ConfigManager.h"
 #include "config/SecureStorage.h"
 
+namespace {
+// Secure storage key of a Wi-Fi slot: slot 0 keeps the original key, the others get a suffix ("wifi_ssid_2")
+auto wifiKey(const char* base, size_t slot) -> String {
+    return slot == 0 ? String(base) : String(base) + "_" + String(static_cast<unsigned>(slot + 1));
+}
+
+// put() and remove() commit the whole EEPROM, so skip them when nothing changes
+void storeSecret(SecureStorage& secure, const char* key, const std::string& value) {
+    const String current = secure.get(key, "");
+    if (value.empty()) {
+        if (current.length() != 0) {
+            secure.remove(key);
+        }
+        return;
+    }
+    if (current != value.c_str()) {
+        secure.put(key, value.c_str());
+    }
+}
+
+// Moves saved networks to the front, so slot 0 is always the first one
+void packWifi(ConfigManager::WifiList& list) {
+    size_t next = 0;
+    for (auto& entry : list) {
+        if (entry.ssid.empty()) {
+            continue;
+        }
+        if (&list[next] != &entry) {
+            list[next] = entry;
+            entry = ConfigManager::WifiNetwork{};
+        }
+        ++next;
+    }
+}
+}  // namespace
+
 ConfigManager::ConfigManager(const char* filename) : filename(filename), secure() {}
 
 /**
@@ -87,8 +123,8 @@ auto ConfigManager::load() -> bool {
         secure.put("wifi_ssid", ssid.c_str());
         secure.put("wifi_password", password.c_str());
 
-        this->ssid = secure.get("wifi_ssid").c_str();
-        this->password = secure.get("wifi_password").c_str();
+        this->wifi[0].ssid = secure.get("wifi_ssid").c_str();
+        this->wifi[0].password = secure.get("wifi_password").c_str();
 
         if (ntp_server_cfg.length() != 0) {
             this->ntp_server = ntp_server_cfg.c_str();
@@ -99,9 +135,14 @@ auto ConfigManager::load() -> bool {
 
         Logger::info("WiFi credentials migrated to SecureStorage", "ConfigManager");
     } else {
-        this->ssid = secure.get("wifi_ssid").c_str();
-        this->password = secure.get("wifi_password").c_str();
+        this->wifi[0].ssid = secure.get("wifi_ssid").c_str();
+        this->wifi[0].password = secure.get("wifi_password").c_str();
     }
+    for (size_t i = 1; i < MAX_WIFI; ++i) {
+        this->wifi[i].ssid = secure.get(wifiKey("wifi_ssid", i).c_str(), "").c_str();
+        this->wifi[i].password = secure.get(wifiKey("wifi_password", i).c_str(), "").c_str();
+    }
+    packWifi(this->wifi);
 
     if (api_token.length() != 0 && nvs_api_token.length() == 0) {
         secure.put("api_token", api_token.c_str());
@@ -123,14 +164,14 @@ auto ConfigManager::load() -> bool {
  *
  * @return The SSID as a c style string
  */
-auto ConfigManager::getSSID() const -> const char* { return ssid.c_str(); }
+auto ConfigManager::getSSID() const -> const char* { return wifi[0].ssid.c_str(); }
 
 /**
  * @brief Retrieves the current Wi-Fi password
  *
  * @return The password as a c style string
  */
-auto ConfigManager::getPassword() const -> const char* { return password.c_str(); }
+auto ConfigManager::getPassword() const -> const char* { return wifi[0].password.c_str(); }
 
 /**
  * @brief Retrieves the current API token
@@ -155,20 +196,64 @@ auto ConfigManager::getLCDRotation() const -> uint8_t { return lcd_rotation; }
  */
 auto ConfigManager::setLCDRotation(uint8_t newRotation) -> void { lcd_rotation = newRotation; }
 
+auto ConfigManager::wifiCount() const -> size_t {
+    size_t count = 0;
+    for (const auto& entry : wifi) {
+        if (!entry.ssid.empty()) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+auto ConfigManager::canRememberWifi(const char* ssid) const -> bool {
+    if (ssid == nullptr || ssid[0] == '\0') {
+        return false;
+    }
+    for (const auto& entry : wifi) {
+        if (entry.ssid.empty() || entry.ssid == ssid) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
- * @brief Set WiFi credentials in memory
- * @param newSsid The SSID
- * @param newPassword The password
+ * @brief Save a Wi-Fi network in memory, or update its password if it is already saved
+ * @param ssid The SSID
+ * @param password The password (empty for open networks)
  *
- * @return void
+ * @return false if the SSID is empty or all slots are taken by other networks
  */
-auto ConfigManager::setWiFi(const char* newSsid, const char* newPassword) -> void {
-    if (newSsid != nullptr) {
-        ssid = newSsid;
+auto ConfigManager::rememberWifi(const char* ssid, const char* password) -> bool {
+    if (!canRememberWifi(ssid)) {
+        return false;
     }
-    if (newPassword != nullptr) {
-        password = newPassword;
+    for (auto& entry : wifi) {
+        if (entry.ssid.empty() || entry.ssid == ssid) {
+            entry.ssid = ssid;
+            entry.password = password != nullptr ? password : "";
+            return true;
+        }
     }
+    return false;
+}
+
+/**
+ * @brief Remove a saved Wi-Fi network from memory
+ * @param ssid The SSID
+ *
+ * @return false if the network was not saved
+ */
+auto ConfigManager::forgetWifi(const char* ssid) -> bool {
+    for (auto& entry : wifi) {
+        if (!entry.ssid.empty() && entry.ssid == ssid) {
+            entry = WifiNetwork{};
+            packWifi(wifi);
+            return true;
+        }
+    }
+    return false;
 }
 /**
  * @brief Set WiFi credentials in memory
@@ -207,12 +292,15 @@ auto ConfigManager::save() -> bool {
 
     JsonDocument doc;
 
-    secure.put("wifi_ssid", this->getSSID());
-    secure.put("wifi_password", this->getPassword());
+    // Every put() commits the whole EEPROM, so only write what changed
+    for (size_t i = 0; i < MAX_WIFI; ++i) {
+        storeSecret(secure, wifiKey("wifi_ssid", i).c_str(), wifi[i].ssid);
+        storeSecret(secure, wifiKey("wifi_password", i).c_str(), wifi[i].password);
+    }
 
     // Without this a token changed via the API or rescue mode is lost on the next reboot
     if (!this->api_token.empty()) {
-        secure.put("api_token", this->getApiToken());
+        storeSecret(secure, "api_token", this->api_token);
     }
 
     doc["lcd_rotation"] = lcd_rotation;

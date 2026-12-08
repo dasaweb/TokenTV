@@ -37,6 +37,10 @@ Windows path for `-F file=@C:\...`.
 - Gauge colours (`ClaudeScreen::COLORS_*`, `claude_colors` / `claude_color` in `config.json`, same endpoint as
   `colors` and `color: "#rrggbb"`): colour maps (`MAP_*`, PROGMEM) are drawn in slices along the gauge, the other
   schemes fill in one colour. The previews on the /claude page mirror the map stops; keep them in sync.
+- Wi-Fi: up to `ConfigManager::MAX_WIFI` (3) networks in `configManager.wifi`, packed from the front; slot 0 keeps
+  the upstream `wifi_ssid` / `wifi_password` secure storage keys, the others add `_2`, `_3`. `WiFiManager` holds a
+  reference to that list and picks the strongest one in range at boot. `src/web/WifiApi.cpp` serves `/wifi.html`
+  from `include/web/WifiPage.h` (copy in `data/web/wifi.html`, keep in sync) and `/api/v1/wifi/saved|forget`.
 - `src/display/Backlight.cpp`: PWM backlight (GPIO 5, active low, squared curve). Auto mode blends day and night
   level by solar elevation (-6° to +6°) at `latitude`/`longitude`; re-evaluated every 30 s. Set via the same
   `POST /api/v1/claude/display`. Sun math needs `double` (float loses minutes in the sidereal angle).
