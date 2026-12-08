@@ -64,6 +64,8 @@ class ConfigManager {
     uint8_t claude_layout = 0;
     bool claude_pace = true;
     bool claude_outline = false;
+    uint8_t claude_colors = 0;
+    uint32_t claude_color = 0xD97757;  // 0xRRGGBB for the single-colour scheme
     uint8_t brightness = 100;
     uint8_t brightness_night = 20;
     bool brightness_auto = false;

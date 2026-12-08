@@ -54,10 +54,12 @@ projection whether the limit lasts until the reset:
 - **Standalone:** on-device OAuth login (PKCE) with automatic token refresh. Your Claude Code session on the PC
   is not touched; the device gets its own token pair.
 - **Live usage:** polls every 5 minutes, honours `Retry-After`, backs off on errors.
-- **Two layouts:** ring gauges, or bars with reserve and a projection to the reset. Rings and bars shade from
-  green through amber to red along their length, so a fuller gauge ends in a warmer colour. Switch on the
-  `/claude` page. The bar cards are
-  filled dark grey or, for more contrast, black with a grey frame.
+- **Two layouts:** ring gauges, or bars with reserve and a projection to the reset. Switch on the `/claude`
+  page. The bar cards are filled dark grey or, for more contrast, black with a grey frame.
+- **Gauge colours:** by default rings and bars shade from green through amber to red along their length, so a
+  fuller gauge ends in a warmer colour. On the `/claude` page you can pick another colour map (blue → violet →
+  red, viridis), fixed steps (green, amber from 70 %, red from 90 %), one colour for the whole gauge by its
+  current level, or a single colour of your choice.
 - **Time marker:** a white tick on rings and bars marks how much of the window has passed, so you see at a
   glance whether you are ahead of an even pace. Can be turned off on the `/claude` page.
 - **Brightness:** dimmable backlight, either fixed or following the sun: a day and a night level, blended
@@ -131,7 +133,9 @@ Until you log in, the display shows the login URL.
 | Poll interval      | `FETCH_INTERVAL_MS` in `src/claude/ClaudeUsage.cpp` | 5 min                     |
 | OAuth scope        | *Erweitert* on the login page                  | `user:profile` (enough for usage) |
 | Warn / critical (projection text) | `WARN_PERCENT` / `CRIT_PERCENT` in `src/claude/ClaudeScreen.cpp` | 70 % / 90 %  |
-| Gauge colours      | `gradientColor()` stops in `src/claude/ClaudeScreen.cpp` | green 0 %, amber 55 %, red 100 % |
+| Gauge colours      | `/claude` page, stored as `claude_colors` in `config.json` (0 green-red, 1 blue-red, 2 viridis, 3 steps, 4 by level, 5 single colour) | green-red |
+| Single colour      | `/claude` page, stored as `claude_color` in `config.json` (0xRRGGBB) | `#d97757` |
+| Colour map stops   | `MAP_*` in `src/claude/ClaudeScreen.cpp` | green 0 %, amber 55 %, red 100 % |
 | Layout             | `/claude` page, stored as `claude_layout` in `config.json` (0 rings, 1 bars) | rings |
 | Time marker        | `/claude` page, stored as `claude_pace` in `config.json` | on |
 | Bar card style     | `/claude` page, stored as `claude_outline` in `config.json` (filled grey or black with grey frame) | filled |
@@ -147,7 +151,7 @@ All endpoints need `Authorization: Bearer <API_TOKEN>`, except the page itself.
 | ------ | ---------------------------- | ---------------------------------------------------------- |
 | GET    | `/claude`                    | Login and status page                                      |
 | GET    | `/api/v1/claude/status`      | State, usage, layout, time marker, brightness (incl. `brightness_now`, `sunrise`, `sunset`), token expiry, heap, last reset and crash record |
-| POST   | `/api/v1/claude/display`     | Screen settings, saved in `config.json`: `{"layout":0}` rings or `1` bars, `{"pace":false}` hides the time marker, `{"outline":true}` draws the bar cards as black with a grey frame, `brightness` / `brightness_night` (0–100), `brightness_auto`, `latitude` / `longitude`; all fields optional |
+| POST   | `/api/v1/claude/display`     | Screen settings, saved in `config.json`: `{"layout":0}` rings or `1` bars, `{"pace":false}` hides the time marker, `{"outline":true}` draws the bar cards as black with a grey frame, `colors` (0 green-red, 1 blue-red, 2 viridis, 3 steps, 4 by level, 5 single colour) and `color` (`"#rrggbb"`, for 5), `brightness` / `brightness_night` (0–100), `brightness_auto`, `latitude` / `longitude`; all fields optional |
 | POST   | `/api/v1/claude/login/start` | Starts a PKCE login, returns the authorize URL (`{"scope":...}` optional) |
 | POST   | `/api/v1/claude/login/finish`| Queues the pasted code; the exchange runs in the background (`login_error` in status) |
 | POST   | `/api/v1/claude/refresh`     | Fetch usage now                                            |
@@ -209,7 +213,7 @@ firmware:
 - *GFX Library for Arduino* is pinned to 1.6.4, and its YCbCr tables are moved to PROGMEM.
 - Secure storage frees its EEPROM buffer when idle.
 - `/` and `/index.html` are served from flash (`include/web/IndexPage.h`, a copy of `data/web/index.html`).
-- `config.json` has extra `claude_layout`, `claude_pace`, `claude_outline`, `brightness`, `brightness_night`, `brightness_auto`,
+- `config.json` has extra `claude_layout`, `claude_pace`, `claude_outline`, `claude_colors`, `claude_color`, `brightness`, `brightness_night`, `brightness_auto`,
   `latitude` and `longitude` fields.
 - The backlight (GPIO 5) is driven by PWM (`src/display/Backlight.cpp`) instead of being switched on.
 - Wi-Fi connects more robustly: 802.11g first, then 802.11n, several rounds at boot, no modem sleep, 17 dBm TX

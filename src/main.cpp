@@ -194,6 +194,7 @@ void setup() {
         ClaudeScreen::setLayout(configManager.claude_layout);
         ClaudeScreen::setPaceMarker(configManager.claude_pace);
         ClaudeScreen::setOutline(configManager.claude_outline);
+        ClaudeScreen::setColors(configManager.claude_colors, configManager.claude_color);
         ClaudeScreen::begin(wifiManager->getIP().toString());
     }
 

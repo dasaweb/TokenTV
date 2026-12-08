@@ -23,6 +23,15 @@ function claudeHandler() {
   return {
     hasToken: !!localStorage.getItem("Authorization"), tokenRejected: false,
     s: null, url: "", code: "", scope: "user:profile", msg: "", busy: false, timer: null, layout: 0, pace: true, outline: false,
+    colors: 0, color: "#d97757",
+    previews: [
+      "linear-gradient(90deg,#30c458,#ffb020 55%,#ff4038)",
+      "linear-gradient(90deg,#288cff,#aa5ae6 50%,#ff3c46)",
+      "linear-gradient(90deg,#414487,#2a788e 35%,#22a884 65%,#7ad151 85%,#fde725)",
+      "linear-gradient(90deg,#31c65a 0 70%,#ffb221 70% 90%,#ff4539 90%)",
+      "linear-gradient(90deg,#30c458,#ffb020 55%,#ff4038)",
+    ],
+    preview() { return this.colors === 5 ? this.color : this.previews[this.colors] || this.previews[0]; },
     bl: { brightness: 100, brightness_night: 20, brightness_auto: false, latitude: 51.16, longitude: 10.45 },
     async init() {
       if (!this.hasToken) return;
@@ -39,11 +48,12 @@ function claudeHandler() {
     },
     async load() {
       try { this.s = await this.call("/api/v1/claude/status"); this.layout = this.s.layout || 0; this.pace = this.s.pace !== false; this.outline = !!this.s.outline;
+        this.colors = this.s.colors || 0; if (this.s.color) this.color = this.s.color;
         for (const k of Object.keys(this.bl)) if (this.s[k] !== undefined) this.bl[k] = this.s[k]; }
       catch (e) { this.msg = "Status: " + e.message; }
     },
     async saveDisplay() {
-      try { await this.call("/api/v1/claude/display", { layout: this.layout, pace: this.pace, outline: this.outline }); this.msg = "Anzeige gespeichert."; }
+      try { await this.call("/api/v1/claude/display", { layout: this.layout, pace: this.pace, outline: this.outline, colors: this.colors, color: this.color }); this.msg = "Anzeige gespeichert."; }
       catch (e) { this.msg = "Anzeige: " + e.message; }
     },
     async saveBrightness() {
@@ -136,6 +146,22 @@ function claudeHandler() {
         <input type="checkbox" role="switch" x-model="outline" @change="saveDisplay()" />
         Balken-Karten nur umrandet (schwarzer Hintergrund, mehr Kontrast)
       </label>
+      <label for="claude-colors"><strong>Farben der Anzeige</strong></label>
+      <select id="claude-colors" x-model.number="colors" @change="saveDisplay()">
+        <option value="0">Verlauf Gruen &rarr; Gelb &rarr; Rot</option>
+        <option value="1">Verlauf Blau &rarr; Violett &rarr; Rot</option>
+        <option value="2">Verlauf Viridis (Blau &rarr; Gruen &rarr; Gelb)</option>
+        <option value="3">Ampel in Stufen (ab 70 % gelb, ab 90 % rot)</option>
+        <option value="4">Einfarbig nach Fuellstand (Gruen &rarr; Rot)</option>
+        <option value="5">Einfarbig, eigene Farbe</option>
+      </select>
+      <div style="height:12px;border-radius:4px;margin:-0.5em 0 1em" :style="{ background: preview() }"></div>
+      <label x-show="colors === 5">Eigene Farbe
+        <input type="color" x-model="color" @change="saveDisplay()" style="height:2.5em;padding:0.2em" />
+      </label>
+      <small x-show="colors <= 2">Die Farbe laeuft entlang der Anzeige: ein voller Ring oder Balken endet beim
+        letzten Ton.</small>
+      <small x-show="colors === 4">Die ganze Anzeige nimmt die Farbe ihres aktuellen Werts an.</small>
       <small>Der weisse Strich zeigt, wie viel Zeit des Fensters (5 Stunden bzw. Woche) schon vergangen ist.
         Liegt der Verbrauch dahinter, bist du langsamer als gleichmaessig verteilt. Bei den Balken steht
         zusaetzlich die Reserve darunter.</small>

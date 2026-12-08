@@ -127,28 +127,70 @@ auto colorFor(const ClaudeLimit& limit) -> uint16_t {
     return COLOR_OK;
 }
 
-// Smooth green -> amber -> red scale over 0..100 % usage, returned as RGB565
-auto gradientColor(float percent) -> uint16_t {
-    struct Stop {
-        float at;
-        uint8_t r;
-        uint8_t g;
-        uint8_t b;
-    };
-    static constexpr std::array<Stop, 3> STOPS{{{0.0F, 48, 196, 88}, {55.0F, 255, 176, 32}, {100.0F, 255, 64, 56}}};
+struct ColorStop {
+    float at;
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+};
 
+// Colour maps over 0..100 % usage, kept in flash. Viridis starts above its darkest blues, which vanish on the
+// dark track.
+const std::array<ColorStop, 3> MAP_GREEN_RED PROGMEM{{{0.0F, 48, 196, 88}, {55.0F, 255, 176, 32}, {100.0F, 255, 64, 56}}};
+const std::array<ColorStop, 3> MAP_BLUE_RED PROGMEM{{{0.0F, 40, 140, 255}, {50.0F, 170, 90, 230}, {100.0F, 255, 60, 70}}};
+const std::array<ColorStop, 5> MAP_VIRIDIS PROGMEM{
+    {{0.0F, 65, 68, 135}, {35.0F, 42, 120, 142}, {65.0F, 34, 168, 132}, {85.0F, 122, 209, 81}, {100.0F, 253, 231, 37}}};
+
+uint8_t colorScheme = ClaudeScreen::COLORS_GREEN_RED;
+uint32_t solidRgb = ClaudeScreen::DEFAULT_SOLID_RGB;
+
+auto rgb565(uint32_t red, uint32_t green, uint32_t blue) -> uint16_t {
+    return static_cast<uint16_t>(((red & 0xF8U) << 8U) | ((green & 0xFCU) << 3U) | (blue >> 3U));
+}
+
+// Linear interpolation between the stops of a colour map, returned as RGB565
+template <size_t N>
+auto mapColor(const std::array<ColorStop, N>& stops, float percent) -> uint16_t {
     const float pct = std::min(std::max(percent, 0.0F), 100.0F);
+    ColorStop low{};
+    ColorStop high{};
     size_t seg = 0;
-    while (seg + 2 < STOPS.size() && pct > STOPS[seg + 1].at) {
+    memcpy_P(&high, &stops[1], sizeof(ColorStop));
+    while (seg + 2 < N && pct > high.at) {
         ++seg;
+        memcpy_P(&high, &stops[seg + 1], sizeof(ColorStop));
     }
-    const Stop& low = STOPS[seg];
-    const Stop& high = STOPS[seg + 1];
+    memcpy_P(&low, &stops[seg], sizeof(ColorStop));
     const float frac = (pct - low.at) / (high.at - low.at);
     const auto mix = [frac](uint8_t from, uint8_t dest) {
-        return static_cast<uint16_t>(static_cast<float>(from) + (static_cast<float>(dest) - static_cast<float>(from)) * frac);
+        return static_cast<uint32_t>(static_cast<float>(from) +
+                                     ((static_cast<float>(dest) - static_cast<float>(from)) * frac));
     };
-    return static_cast<uint16_t>(((mix(low.r, high.r) & 0xF8) << 8) | ((mix(low.g, high.g) & 0xFC) << 3) | (mix(low.b, high.b) >> 3));
+    return rgb565(mix(low.r, high.r), mix(low.g, high.g), mix(low.b, high.b));
+}
+
+// True if the colour changes along the gauge, so it has to be drawn in slices
+auto gradientScheme() -> bool {
+    return colorScheme == ClaudeScreen::COLORS_GREEN_RED || colorScheme == ClaudeScreen::COLORS_BLUE_RED ||
+           colorScheme == ClaudeScreen::COLORS_VIRIDIS;
+}
+
+// Fill colour of a gauge at position `at` (0..100 % along its length)
+auto gaugeColor(const ClaudeLimit& limit, float at) -> uint16_t {
+    switch (colorScheme) {
+        case ClaudeScreen::COLORS_BLUE_RED:
+            return mapColor(MAP_BLUE_RED, at);
+        case ClaudeScreen::COLORS_VIRIDIS:
+            return mapColor(MAP_VIRIDIS, at);
+        case ClaudeScreen::COLORS_STEPS:
+            return colorFor(limit);
+        case ClaudeScreen::COLORS_LEVEL:
+            return mapColor(MAP_GREEN_RED, limit.percent);
+        case ClaudeScreen::COLORS_SOLID:
+            return rgb565((solidRgb >> 16U) & 0xFFU, (solidRgb >> 8U) & 0xFFU, solidRgb & 0xFFU);
+        default:
+            return mapColor(MAP_GREEN_RED, at);
+    }
 }
 
 void formatDuration(long seconds, char* out, size_t len) {
@@ -218,12 +260,17 @@ void drawRing(size_t idx, const ClaudeLimit& limit, const char* label, long wind
     std::array<char, TEXT_BUF> text{};
     if (limit.valid) {
         const float clamped = std::min(std::max(limit.percent, 0.0F), 100.0F);
-        // Same green-to-red shift as the bars, drawn in short segments along the arc
-        constexpr float SEGMENT_DEG = 3.0F;
         const float endDeg = clamped * 3.6F;
-        for (float from = 0.0F; from < endDeg; from += SEGMENT_DEG) {
-            const float until = std::min(from + SEGMENT_DEG + 0.5F, endDeg);  // slight overlap avoids gaps
-            lcd->fillArc(centerX, RING_Y, RING_OUTER, RING_INNER, 270 + from, 270 + until, gradientColor(from / 3.6F));
+        if (gradientScheme()) {
+            // The colour map runs along the arc, drawn in short segments
+            constexpr float SEGMENT_DEG = 3.0F;
+            for (float from = 0.0F; from < endDeg; from += SEGMENT_DEG) {
+                const float until = std::min(from + SEGMENT_DEG + 0.5F, endDeg);  // slight overlap avoids gaps
+                lcd->fillArc(centerX, RING_Y, RING_OUTER, RING_INNER, 270 + from, 270 + until,
+                             gaugeColor(limit, from / 3.6F));
+            }
+        } else if (clamped > 0.5F) {
+            lcd->fillArc(centerX, RING_Y, RING_OUTER, RING_INNER, 270, 270 + endDeg, gaugeColor(limit, clamped));
         }
         snprintf(text.data(), text.size(), "%d%%", static_cast<int>(limit.percent + 0.5F));
     } else {
@@ -314,10 +361,14 @@ void drawBarCard(size_t idx, const ClaudeLimit& limit, const char* label, long w
     drawRight(text.data(), right, top + 28, u8g2_font_fur20_tr, COLOR_TEXT);
 
     const auto fillW = static_cast<int16_t>(static_cast<float>(barW) * used / 100.0F);
-    // The fill shifts from green to red along the bar, so a fuller bar ends in a warmer colour
-    for (int16_t col = 0; col < fillW; ++col) {
-        lcd->drawFastVLine(left + col, barY, BAR_H,
-                           gradientColor(100.0F * static_cast<float>(col) / static_cast<float>(barW)));
+    if (gradientScheme()) {
+        // The colour map runs along the bar, so a fuller bar ends further along the map
+        for (int16_t col = 0; col < fillW; ++col) {
+            lcd->drawFastVLine(left + col, barY, BAR_H,
+                               gaugeColor(limit, 100.0F * static_cast<float>(col) / static_cast<float>(barW)));
+        }
+    } else if (fillW > 0) {
+        lcd->fillRect(left, barY, fillW, BAR_H, gaugeColor(limit, used));
     }
 
     // Pace marker: where usage would be if spread evenly over the window
@@ -472,6 +523,17 @@ void ClaudeScreen::setOutline(bool enabled) {
 }
 
 auto ClaudeScreen::outline() -> bool { return outlineCards; }
+
+void ClaudeScreen::setColors(uint8_t scheme, uint32_t solid) {
+    constexpr uint32_t RGB_MASK = 0xFFFFFF;
+    colorScheme = scheme < COLORS_COUNT ? scheme : COLORS_GREEN_RED;
+    solidRgb = solid & RGB_MASK;
+    invalidate();
+}
+
+auto ClaudeScreen::colors() -> uint8_t { return colorScheme; }
+
+auto ClaudeScreen::solidColor() -> uint32_t { return solidRgb; }
 
 void ClaudeScreen::update() {
     if (!active) {

@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <ESP8266WiFi.h>
 #include <WiFiClient.h>
+#include <array>
 #include <cmath>
 
 #include "claude/ClaudeScreen.h"
@@ -61,6 +62,40 @@ void putBrightness(JsonDocument& doc) {
     }
 }
 
+// Single colour as "#rrggbb" for the web page's colour picker
+auto formatRgb(uint32_t rgb) -> String {
+    std::array<char, 8> text{};
+    snprintf(text.data(), text.size(), "#%06lx", static_cast<unsigned long>(rgb));
+    return {text.data()};
+}
+
+auto parseRgb(JsonVariantConst value, uint32_t& rgb) -> bool {
+    constexpr size_t RGB_TEXT_LEN = 7;
+    constexpr int HEX_BASE = 16;
+    if (!value.is<const char*>()) {
+        return false;
+    }
+    const char* text = value.as<const char*>();
+    if (strlen(text) != RGB_TEXT_LEN || text[0] != '#') {
+        return false;
+    }
+    for (size_t i = 1; i < RGB_TEXT_LEN; ++i) {
+        if (isxdigit(static_cast<unsigned char>(text[i])) == 0) {
+            return false;
+        }
+    }
+    rgb = strtoul(text + 1, nullptr, HEX_BASE);
+    return true;
+}
+
+void putDisplay(JsonDocument& doc) {
+    doc["layout"] = ClaudeScreen::layout();
+    doc["pace"] = ClaudeScreen::paceMarker();
+    doc["outline"] = ClaudeScreen::outline();
+    doc["colors"] = ClaudeScreen::colors();
+    doc["color"] = formatRgb(ClaudeScreen::solidColor());
+}
+
 auto validPercent(JsonVariantConst value) -> bool {
     return value.isNull() ||
            (value.is<int>() && value.as<int>() >= 0 && value.as<int>() <= Backlight::MAX_PERCENT);
@@ -95,9 +130,7 @@ void handleClaudeStatus(Webserver* webserver) {
     doc["free_heap"] = ESP.getFreeHeap();             // NOLINT(readability-static-accessed-through-instance)
     doc["max_free_block"] = ESP.getMaxFreeBlockSize();  // NOLINT(readability-static-accessed-through-instance)
     doc["has_refresh_token"] = ClaudeUsage::hasRefreshToken();
-    doc["layout"] = ClaudeScreen::layout();
-    doc["pace"] = ClaudeScreen::paceMarker();
-    doc["outline"] = ClaudeScreen::outline();
+    putDisplay(doc);
     putBrightness(doc);
     doc["uptime_s"] = millis() / 1000;
     doc["reset_reason"] = ESP.getResetReason();  // NOLINT(readability-static-accessed-through-instance)
@@ -172,21 +205,30 @@ void handleClaudeDisplay(Webserver* webserver) {
     const JsonVariantConst layout = body["layout"];
     const JsonVariantConst pace = body["pace"];
     const JsonVariantConst outline = body["outline"];
+    const JsonVariantConst colors = body["colors"];
+    const JsonVariantConst color = body["color"];
     const JsonVariantConst brightness = body["brightness"];
     const JsonVariantConst night = body["brightness_night"];
     const JsonVariantConst autoMode = body["brightness_auto"];
     const JsonVariantConst latitude = body["latitude"];
     const JsonVariantConst longitude = body["longitude"];
-    if (layout.isNull() && pace.isNull() && outline.isNull() && brightness.isNull() && night.isNull() && autoMode.isNull() &&
-        latitude.isNull() && longitude.isNull()) {
-        sendError(webserver, HTTP_CODE_BAD_REQUEST, "Expected layout, pace, outline, brightness and/or location");
+    if (layout.isNull() && pace.isNull() && outline.isNull() && colors.isNull() && color.isNull() && brightness.isNull() &&
+        night.isNull() && autoMode.isNull() && latitude.isNull() && longitude.isNull()) {
+        sendError(webserver, HTTP_CODE_BAD_REQUEST,
+                  "Expected layout, pace, outline, colors, color, brightness and/or location");
         return;
     }
     // Validate everything first so a bad request changes nothing
     const char* invalid = nullptr;
+    uint32_t solid = configManager.claude_color;
     if (!layout.isNull() &&
         !(layout.is<int>() && layout.as<int>() >= 0 && layout.as<int>() < ClaudeScreen::LAYOUT_COUNT)) {
         invalid = "Unknown layout";
+    } else if (!colors.isNull() &&
+               !(colors.is<int>() && colors.as<int>() >= 0 && colors.as<int>() < ClaudeScreen::COLORS_COUNT)) {
+        invalid = "Unknown colors";
+    } else if (!color.isNull() && !parseRgb(color, solid)) {
+        invalid = "color must be #rrggbb";
     } else if ((!pace.isNull() && !pace.is<bool>()) || (!outline.isNull() && !outline.is<bool>()) ||
                (!autoMode.isNull() && !autoMode.is<bool>())) {
         invalid = "pace, outline and brightness_auto must be booleans";
@@ -212,6 +254,13 @@ void handleClaudeDisplay(Webserver* webserver) {
         configManager.claude_outline = outline.as<bool>();
         ClaudeScreen::setOutline(configManager.claude_outline);
     }
+    if (!colors.isNull() || !color.isNull()) {
+        if (!colors.isNull()) {
+            configManager.claude_colors = colors.as<uint8_t>();
+        }
+        configManager.claude_color = solid;
+        ClaudeScreen::setColors(configManager.claude_colors, configManager.claude_color);
+    }
     if (!brightness.isNull()) {
         configManager.brightness = brightness.as<uint8_t>();
     }
@@ -234,9 +283,7 @@ void handleClaudeDisplay(Webserver* webserver) {
     }
     JsonDocument doc;
     doc["status"] = "ok";
-    doc["layout"] = ClaudeScreen::layout();
-    doc["pace"] = ClaudeScreen::paceMarker();
-    doc["outline"] = ClaudeScreen::outline();
+    putDisplay(doc);
     putBrightness(doc);
     sendJson(webserver, HTTP_CODE_OK, doc);
 }
@@ -325,9 +372,10 @@ void registerClaudeEndpoints(Webserver* webserver) {
     webserver->raw().on("/api/v1/claude/diag", HTTP_GET, [webserver]() { handleClaudeDiag(webserver); });
 
     // @openapi {post} /claude/display version=v1 group=Claude summary="Screen layout (0 rings, 1 bars), time
-    // marker and brightness" requiresAuth=true requestBody=application/json
-    // requestBodySchema=layout:integer,pace:boolean,outline:boolean,brightness:integer,brightness_night:integer,brightness_auto:boolean,latitude:number,longitude:number
-    // example={"layout":1,"pace":true,"brightness":80,"brightness_night":15,"brightness_auto":true}
+    // marker, gauge colours (0 green-red, 1 blue-red, 2 viridis, 3 steps, 4 level, 5 single colour) and
+    // brightness" requiresAuth=true requestBody=application/json
+    // requestBodySchema=layout:integer,pace:boolean,outline:boolean,colors:integer,color:string,brightness:integer,brightness_night:integer,brightness_auto:boolean,latitude:number,longitude:number
+    // example={"layout":1,"pace":true,"colors":5,"color":"#d97757","brightness":80,"brightness_night":15,"brightness_auto":true}
     // responses=200:application/json,400:application/json,401:application/json
     webserver->raw().on("/api/v1/claude/display", HTTP_POST, [webserver]() { handleClaudeDisplay(webserver); });
 

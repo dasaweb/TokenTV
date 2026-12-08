@@ -71,6 +71,8 @@ auto ConfigManager::load() -> bool {
     this->claude_layout = doc["claude_layout"] | claude_layout;
     this->claude_pace = doc["claude_pace"] | claude_pace;
     this->claude_outline = doc["claude_outline"] | claude_outline;
+    this->claude_colors = doc["claude_colors"] | claude_colors;
+    this->claude_color = doc["claude_color"] | claude_color;
     this->brightness = doc["brightness"] | brightness;
     this->brightness_night = doc["brightness_night"] | brightness_night;
     this->brightness_auto = doc["brightness_auto"] | brightness_auto;
@@ -217,6 +219,8 @@ auto ConfigManager::save() -> bool {
     doc["claude_layout"] = claude_layout;
     doc["claude_pace"] = claude_pace;
     doc["claude_outline"] = claude_outline;
+    doc["claude_colors"] = claude_colors;
+    doc["claude_color"] = claude_color;
     doc["brightness"] = brightness;
     doc["brightness_night"] = brightness_night;
     doc["brightness_auto"] = brightness_auto;
