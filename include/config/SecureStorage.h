@@ -37,6 +37,11 @@ class SecureStorage {
    private:
     size_t _eepromSize;
     bool loadToMemory();
+    bool loadFromBackup();
+    bool parsePayload(char* buf, uint16_t len);
+    bool buildImage(String& payload);
+    bool writeBackup(const String& payload);
+    bool backupMatches(const String& payload);
     bool flushToEEPROM();
     JsonDocument _doc;
     bool _ready = false;

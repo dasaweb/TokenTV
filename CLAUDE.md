@@ -62,7 +62,10 @@ Windows path for `-F file=@C:\...`.
   with `openssl s_client -msg` before raising it.
 - **Time:** cert validation needs wall-clock time. NTP runs in UTC and `configTime(0, 0, ...)` resets TZ on every
   sync, so call `setTZ(CLAUDE_TZ)` before `localtime_r`. The HTTP `Date` header is the fallback.
-- **SecureStorage** commits the whole 2 KB EEPROM on every `put()`. Avoid writes in hot paths.
+- **SecureStorage** commits the whole 2 KB EEPROM on every `put()`. Avoid writes in hot paths. A power cut during
+  the commit erases it, so every write is mirrored to `/secure.bak` in LittleFS and `begin()` restores from there.
+  Never write it on every boot: the rescue boot counter lives in `/boot_state` (LittleFS survives power cuts).
+  The static file fallback rejects `..`; keep it that way, LittleFS resolves it and would expose the mirror.
 - **Watchdog** is enabled with WDTO_2S. Blocking code must `yield()`/`delay()`; network calls do that internally.
 
 ## Claude endpoints (unofficial)

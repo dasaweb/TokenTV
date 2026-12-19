@@ -268,7 +268,8 @@ void Webserver::registerGenericStaticFallback(  // NOLINT(readability-convert-me
             return;
         }
 
-        if (uri.startsWith("/api/")) {
+        // ".." would leave fsBasePath (LittleFS resolves it) and expose any file, e.g. the SecureStorage backup
+        if (uri.startsWith("/api/") || uri.indexOf("..") >= 0) {
             _server.send(HTTP_CODE_NOT_FOUND, "text/plain", "Not found");
             return;
         }

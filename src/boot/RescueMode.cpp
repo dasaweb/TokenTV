@@ -22,6 +22,7 @@
 #include <ArduinoJson.h>
 #include <Logger.h>
 #include <Updater.h>
+#include <LittleFS.h>
 
 #include "boot/RescueMode.h"
 #include "project_version.h"
@@ -62,6 +63,59 @@ static constexpr uint32_t OTA_MASK = 0xFFFFF000;
 
 static Webserver* rescueWebserver = nullptr;
 
+namespace {
+// The boot counter is written twice on every boot. It lives in LittleFS, which keeps either the old or the new
+// file when power is cut mid-write. In SecureStorage (one EEPROM sector, erased and rewritten on every put) a power
+// cut during boot used to wipe the Wi-Fi list, the API token and the Claude login together.
+constexpr const char* BOOT_STATE_PATH = "/boot_state";
+constexpr const char* LEGACY_COUNT_KEY = "rescue_persistent_crash_count";
+constexpr const char* LEGACY_CLEAN_KEY = "rescue_last_boot_clean";
+
+struct BootState {
+    uint32_t count = 0;
+    bool clean = true;
+};
+
+auto readBootState() -> BootState {
+    BootState state;
+    File file = LittleFS.open(BOOT_STATE_PATH, "r");
+    if (!file) {
+        return state;
+    }
+    const String line = file.readStringUntil('\n');
+    file.close();
+
+    unsigned int count = 0;
+    unsigned int clean = 1;
+    if (sscanf(line.c_str(), "%u %u", &count, &clean) == 2) {  // NOLINT(cert-err34-c)
+        state.count = count;
+        state.clean = clean != 0;
+    }
+    return state;
+}
+
+auto writeBootState(const BootState& state) -> bool {
+    File file = LittleFS.open(BOOT_STATE_PATH, "w");
+    if (!file) {
+        Logger::warn("Failed to write boot state to LittleFS", "RescueMode");
+        return false;
+    }
+    file.printf("%u %u\n", static_cast<unsigned int>(state.count), state.clean ? 1U : 0U);
+    file.close();
+    return true;
+}
+
+// Firmware up to v1.6.0 kept the counter in SecureStorage: drop those keys once so it is never written again
+void dropLegacyBootKeys() {
+    if (configManager.secure.get(LEGACY_COUNT_KEY, "").length() != 0) {
+        configManager.secure.remove(LEGACY_COUNT_KEY);
+    }
+    if (configManager.secure.get(LEGACY_CLEAN_KEY, "").length() != 0) {
+        configManager.secure.remove(LEGACY_CLEAN_KEY);
+    }
+}
+}  // namespace
+
 /**
  * @brief Read boot data from RTC memory
  * @param data Reference to RtcBootData struct to fill
@@ -97,19 +151,16 @@ auto RescueMode::checkBootLoop() -> bool {
              data.magic, data.crashCount);
     Logger::info(logBuf.data(), "RescueMode");
 
-    String persistentStr = configManager.secure.get("rescue_persistent_crash_count", "0");
-    auto persistentCount = static_cast<uint32_t>(persistentStr.toInt());
+    dropLegacyBootKeys();
 
-    persistentCount++;
-    bool putOk = configManager.secure.put("rescue_persistent_crash_count", String(persistentCount).c_str());
-    if (!putOk) {
-        Logger::warn("Failed to persist rescue_persistent_crash_count", "RescueMode");
-    } else {
+    BootState bootState = readBootState();
+    bootState.count++;
+    bootState.clean = false;
+    const uint32_t persistentCount = bootState.count;
+    if (writeBootState(bootState)) {
         Logger::info((String("Persistent boot counter incremented to ") + String(persistentCount)).c_str(),
                      "RescueMode");
     }
-
-    configManager.secure.put("rescue_last_boot_clean", "0");
 
     if (!readOk || data.magic != RTC_MAGIC) {
         data.magic = RTC_MAGIC;
@@ -153,8 +204,7 @@ auto RescueMode::markBootStable() -> void {
     data.crashCount = 0;
     writeRtcBoot(data);
 
-    configManager.secure.put("rescue_persistent_crash_count", "0");
-    configManager.secure.put("rescue_last_boot_clean", "1");
+    writeBootState(BootState{});
 
     Logger::info("Boot stable, crash counter reset (RTC + persistent)", "RescueMode");
 }
@@ -318,9 +368,9 @@ static void handleRescueStatus() {
     const uint32_t rtcBootCounter = (readRtcBoot(data) && data.magic == RTC_MAGIC) ? data.crashCount : 0;
     doc["boot_counter_rtc"] = rtcBootCounter;
 
-    String persistentStr = configManager.secure.get("rescue_persistent_crash_count", "0");
-    doc["boot_counter_persistent"] = persistentStr.toInt();
-    doc["last_boot_clean"] = configManager.secure.get("rescue_last_boot_clean", "1");
+    const BootState bootState = readBootState();
+    doc["boot_counter_persistent"] = bootState.count;
+    doc["last_boot_clean"] = bootState.clean ? "1" : "0";
 
     String json;
     serializeJson(doc, json);
@@ -480,9 +530,8 @@ static void handleRescueReset() {
     data.crashCount = 0;
     writeRtcBoot(data);
 
-    // Reset persistent storage
-    configManager.secure.put("rescue_persistent_crash_count", "0");
-    configManager.secure.put("rescue_last_boot_clean", "1");
+    // Reset persistent counter
+    writeBootState(BootState{});
 
     doc["status"] = "ok";
     doc["message"] = "Rescue counters reset";
