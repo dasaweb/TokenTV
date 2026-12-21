@@ -25,6 +25,11 @@
 #include <wireless/WiFiManager.h>
 #include "config/ConfigManager.h"
 
+// POSIX TZ rule for all local times (the system clock itself stays in UTC)
+#ifndef CLAUDE_TZ
+#define CLAUDE_TZ "CET-1CEST,M3.5.0,M10.5.0/3"
+#endif
+
 extern ConfigManager configManager;
 
 static constexpr const char* TAG = "NTPClient";
@@ -142,11 +147,9 @@ void NTPClient::performSync() {
         const char* server1 = (srv != nullptr && srv[0] != '\0') ? srv : DEFAULT_NTP_SERVER1;
         const char* server2 = (srv != nullptr && srv[0] != '\0') ? DEFAULT_NTP_SERVER1 : nullptr;
 
-        if (server2 != nullptr) {
-            configTime(0, 0, server1, server2);
-        } else {
-            configTime(0, 0, server1);
-        }
+        // Not configTime(0, 0, ...): it overwrites newlib's zone data behind the TZ variable's back, and a later
+        // setTZ() with an unchanged string is a no-op, so local times would stay in UTC from the second sync on
+        configTime(CLAUDE_TZ, server1, server2);
 
         unsigned long start = millis();
         const unsigned long timeoutMs = DEFAULT_NTP_TIMEOUT_MS;

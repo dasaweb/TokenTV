@@ -11,11 +11,6 @@
 #include "claude/ClaudeUsage.h"
 #include "display/DisplayManager.h"
 
-// POSIX TZ rule used for the clock and reset times (NTP itself runs in UTC)
-#ifndef CLAUDE_TZ
-#define CLAUDE_TZ "CET-1CEST,M3.5.0,M10.5.0/3"
-#endif
-
 namespace {
 constexpr uint16_t COLOR_BG = 0x0000;
 constexpr uint16_t COLOR_TEXT = 0xFFFF;
@@ -77,8 +72,7 @@ void endText() {
 }
 
 auto localTime(time_t when) -> struct tm {
-    setTZ(CLAUDE_TZ);  // configTime(0, 0, ...) in the NTP client resets TZ on every sync
-    struct tm out {};
+    struct tm out {};  // the NTP client sets the time zone
     localtime_r(&when, &out);
     return out;
 }

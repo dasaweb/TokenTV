@@ -60,8 +60,9 @@ Windows path for `-F file=@C:\...`.
 - **Do not do TLS inside an HTTP handler.** Queue the work and run it from `loop()` (see `exchangeCode()`).
 - **TLS receive buffer 4096:** measured max record 3415 B. If a handshake fails after a CDN change, re-measure
   with `openssl s_client -msg` before raising it.
-- **Time:** cert validation needs wall-clock time. NTP runs in UTC and `configTime(0, 0, ...)` resets TZ on every
-  sync, so call `setTZ(CLAUDE_TZ)` before `localtime_r`. The HTTP `Date` header is the fallback.
+- **Time:** cert validation needs wall-clock time. The NTP client sets the zone with
+  `configTime(CLAUDE_TZ, ...)`. Never use `configTime(0, 0, ...)`: it overwrites newlib's zone data directly, and
+  a following `setTZ()` with the same string is a no-op, so local times stay in UTC. The HTTP `Date` header is the fallback.
 - **SecureStorage** commits the whole 2 KB EEPROM on every `put()`. Avoid writes in hot paths. A power cut during
   the commit erases it, so every write is mirrored to `/secure.bak` in LittleFS and `begin()` restores from there.
   Never write it on every boot: the rescue boot counter lives in `/boot_state` (LittleFS survives power cuts).
