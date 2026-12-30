@@ -72,7 +72,8 @@ constexpr const char* LEGACY_COUNT_KEY = "rescue_persistent_crash_count";
 constexpr const char* LEGACY_CLEAN_KEY = "rescue_last_boot_clean";
 
 struct BootState {
-    uint32_t count = 0;
+    uint32_t crashes = 0;
+    uint32_t powerCycles = 0;
     bool clean = true;
 };
 
@@ -85,10 +86,13 @@ auto readBootState() -> BootState {
     const String line = file.readStringUntil('\n');
     file.close();
 
-    unsigned int count = 0;
+    // Older firmware wrote two fields and counted every boot alike: such a file starts over at zero
+    unsigned int crashes = 0;
+    unsigned int powerCycles = 0;
     unsigned int clean = 1;
-    if (sscanf(line.c_str(), "%u %u", &count, &clean) == 2) {  // NOLINT(cert-err34-c)
-        state.count = count;
+    if (sscanf(line.c_str(), "%u %u %u", &crashes, &powerCycles, &clean) == 3) {  // NOLINT(cert-err34-c)
+        state.crashes = crashes;
+        state.powerCycles = powerCycles;
         state.clean = clean != 0;
     }
     return state;
@@ -100,9 +104,16 @@ auto writeBootState(const BootState& state) -> bool {
         Logger::warn("Failed to write boot state to LittleFS", "RescueMode");
         return false;
     }
-    file.printf("%u %u\n", static_cast<unsigned int>(state.count), state.clean ? 1U : 0U);
+    file.printf("%u %u %u\n", static_cast<unsigned int>(state.crashes),
+                static_cast<unsigned int>(state.powerCycles), state.clean ? 1U : 0U);
     file.close();
     return true;
+}
+
+// Power-on or external reset, as opposed to a crash, watchdog or software restart
+auto isPowerCycle() -> bool {
+    const uint32_t reason = ESP.getResetInfoPtr()->reason;  // NOLINT(readability-static-accessed-through-instance)
+    return reason == REASON_DEFAULT_RST || reason == REASON_EXT_SYS_RST;
 }
 
 // Firmware up to v1.6.0 kept the counter in SecureStorage: drop those keys once so it is never written again
@@ -139,7 +150,7 @@ static auto writeRtcBoot(const RtcBootData& data) -> bool {
 }
 
 /**
- * @brief Inspect RTC memory and increment crash counter.
+ * @brief Increment the crash or power cycle counter, depending on the reset reason.
  *        Returns true if boot loop is detected.
  */
 auto RescueMode::checkBootLoop() -> bool {
@@ -153,40 +164,40 @@ auto RescueMode::checkBootLoop() -> bool {
 
     dropLegacyBootKeys();
 
+    const bool powerCycle = isPowerCycle();
     BootState bootState = readBootState();
-    bootState.count++;
-    bootState.clean = false;
-    const uint32_t persistentCount = bootState.count;
-    if (writeBootState(bootState)) {
-        Logger::info((String("Persistent boot counter incremented to ") + String(persistentCount)).c_str(),
-                     "RescueMode");
-    }
-
-    if (!readOk || data.magic != RTC_MAGIC) {
-        data.magic = RTC_MAGIC;
-        data.crashCount = 1;
-        writeRtcBoot(data);
-
-        Logger::info("RTC initialized, crashCount=1", "RescueMode");
+    if (powerCycle) {
+        bootState.powerCycles++;
     } else {
-        data.crashCount++;
-        writeRtcBoot(data);
-
-        snprintf(logBuf.data(), logBuf.size(), "Crash counter incremented to %u (threshold=%u)", data.crashCount,
-                 BOOT_LOOP_THRESHOLD);
+        bootState.crashes++;
+    }
+    bootState.clean = false;
+    if (writeBootState(bootState)) {
+        snprintf(logBuf.data(), logBuf.size(), "Unstable boots: crashes=%u powerCycles=%u", bootState.crashes,
+                 bootState.powerCycles);
         Logger::info(logBuf.data(), "RescueMode");
     }
 
-    if (data.crashCount >= BOOT_LOOP_THRESHOLD) {
+    // The RTC copy still counts crashes when LittleFS is broken; it is lost with the power
+    if (!readOk || data.magic != RTC_MAGIC) {
+        data.magic = RTC_MAGIC;
+        data.crashCount = 0;
+    }
+    if (!powerCycle) {
+        data.crashCount++;
+    }
+    writeRtcBoot(data);
+
+    if (data.crashCount >= BOOT_LOOP_THRESHOLD || bootState.crashes >= BOOT_LOOP_THRESHOLD) {
         _active = true;
-        Logger::warn("Boot loop detected (RTC), entering rescue mode", "RescueMode");
+        Logger::warn("Boot loop detected (crashes), entering rescue mode", "RescueMode");
 
         return true;
     }
 
-    if (persistentCount >= BOOT_LOOP_THRESHOLD) {
+    if (bootState.powerCycles >= POWER_CYCLE_THRESHOLD) {
         _active = true;
-        Logger::warn("Boot loop detected (persistent counter), entering rescue mode", "RescueMode");
+        Logger::warn("Repeated short power cycles, entering rescue mode", "RescueMode");
 
         return true;
     }
@@ -242,11 +253,22 @@ auto RescueMode::run() -> void {
 }
 
 /**
- * @brief Rescue mode main loop – handles web requests only
+ * @brief Rescue mode main loop – handles web requests and leaves rescue mode when nobody uses it
  */
 auto RescueMode::loop() -> void {
     if (rescueWebserver != nullptr) {
         rescueWebserver->handleClient();
+    }
+
+    static uint32_t lastClientMs = millis();
+    const uint32_t now = millis();
+    if (WiFi.softAPgetStationNum() > 0) {
+        lastClientMs = now;
+    } else if (now - lastClientMs >= RESCUE_IDLE_TIMEOUT_MS) {
+        Logger::warn("Rescue mode idle, rebooting normally", "RescueMode");
+        markBootStable();
+        delay(REBOOT_DELAY_MS);
+        ESP.restart();  // NOLINT(readability-static-accessed-through-instance)
     }
 
     ESP.wdtFeed();  // NOLINT(readability-static-accessed-through-instance)
@@ -331,6 +353,10 @@ auto RescueMode::drawDebugScreen() -> void {
     gfx->setCursor(DBG_PADDING, yPos);
     gfx->print(F("IP: "));
     gfx->print(WiFi.softAPIP().toString());
+    yPos += DBG_LINE_HEIGHT;
+
+    gfx->setCursor(DBG_PADDING, yPos);
+    gfx->print(F("Neustart nach 5 Min. ohne Client"));
 }
 
 /**
@@ -369,7 +395,8 @@ static void handleRescueStatus() {
     doc["boot_counter_rtc"] = rtcBootCounter;
 
     const BootState bootState = readBootState();
-    doc["boot_counter_persistent"] = bootState.count;
+    doc["boot_counter_persistent"] = bootState.crashes;
+    doc["power_cycle_counter"] = bootState.powerCycles;
     doc["last_boot_clean"] = bootState.clean ? "1" : "0";
 
     String json;

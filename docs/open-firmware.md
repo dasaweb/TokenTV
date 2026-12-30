@@ -399,6 +399,7 @@ If the device fails to boot successfully several times in a row (boot loop), it 
 
 **How to exit Rescue Mode:**
 
+- TokenTV: after 5 minutes without a client on the access point, the device resets the counters and reboots normally
 - After a successful boot and stable operation, the crash counter is reset automatically
 - Reboot the device after fixing the issue (e.g., uploading new firmware or resetting the token)
 

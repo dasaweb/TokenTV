@@ -111,11 +111,12 @@ curl -H "Authorization: Bearer <API_TOKEN>" \
 
 Only the firmware is needed; the LittleFS image can stay as it is.
 
-**Lost the API token?** Power-cycle the device three times within 20 seconds each to enter rescue mode. It opens
+**Lost the API token?** Power-cycle the device six times within 20 seconds each to enter rescue mode. It opens
 the access point `GeekMagic` (password `$str0ngPa$$w0rd`, IP `192.168.4.1`). There you can upload firmware
 without a token (`POST /api/v1/rescue/ota`, field `firmware`) and set a new token
 (`POST /api/v1/rescue/token` with `{"token":"..."}`). Leave rescue mode with `POST /api/v1/rescue/reboot`. A plain
-power cycle is not enough, because the boot counter is persisted.
+power cycle is not enough, because the boot counters are persisted. After 5 minutes without a client on the access
+point the device resets them and reboots normally. Crashes count separately: three in a row enter rescue mode.
 
 ## Set up
 

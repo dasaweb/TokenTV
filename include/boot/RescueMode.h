@@ -22,10 +22,14 @@
 
 #include <cstdint>
 
-// Boot loop detection: if the device reboots BOOT_LOOP_THRESHOLD times
-// before BOOT_STABLE_MS elapses, rescue mode is entered
+// Boot loop detection: rescue mode is entered after BOOT_LOOP_THRESHOLD crashes, or POWER_CYCLE_THRESHOLD
+// power-ons, that happen before the device has been running for BOOT_STABLE_MS. Power-ons get the higher
+// limit because a flaky supply (USB dock) produces short ones on its own.
 static constexpr uint32_t BOOT_LOOP_THRESHOLD = 3;
+static constexpr uint32_t POWER_CYCLE_THRESHOLD = 6;
 static constexpr uint32_t BOOT_STABLE_MS = 20000;
+// Rescue mode reboots normally after this long without a client on its access point
+static constexpr uint32_t RESCUE_IDLE_TIMEOUT_MS = 300000;
 
 class RescueMode {
    public:

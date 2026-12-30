@@ -65,7 +65,8 @@ Windows path for `-F file=@C:\...`.
   a following `setTZ()` with the same string is a no-op, so local times stay in UTC. The HTTP `Date` header is the fallback.
 - **SecureStorage** commits the whole 2 KB EEPROM on every `put()`. Avoid writes in hot paths. A power cut during
   the commit erases it, so every write is mirrored to `/secure.bak` in LittleFS and `begin()` restores from there.
-  Never write it on every boot: the rescue boot counter lives in `/boot_state` (LittleFS survives power cuts).
+  Never write it on every boot: the rescue boot counters live in `/boot_state` (LittleFS survives power cuts).
+  Fields: crashes (rescue at 3), power cycles (rescue at 6), clean flag. Idle rescue mode reboots after 5 minutes.
   The static file fallback rejects `..`; keep it that way, LittleFS resolves it and would expose the mirror.
 - **Watchdog** is enabled with WDTO_2S. Blocking code must `yield()`/`delay()`; network calls do that internally.
 
